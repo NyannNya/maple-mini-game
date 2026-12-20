@@ -80,32 +80,38 @@
   }
 
   // Heuristic value of a move for the mover, given all hands (perfect info sim).
+  // Hot path: place in-place, scan frontier, restore. No cloning.
   function moveScore(board, hands, me, move) {
-    const b = cloneBoard(board);
-    b[move.r][move.i] = move.type;
-    const myHand = hands[me].slice(); myHand[move.type]--;
-    const fr = frontier(b);
-    let score = 10; // placing itself
-    // Future mobility: frontier cells I can still use, weighted by hand depth
-    for (const cell of fr) {
-      for (const t of cell.types) if (myHand[t] > 0) score += 1.2 + 0.3 * Math.min(myHand[t], 3);
-      // cells only opponents can use are bad
-      const oppCan = hands.some((h, p) => p !== me && cell.types.some(t => h[t] > 0));
-      const iCan = cell.types.some(t => myHand[t] > 0) || myHand[SPECIAL] > 0;
-      if (oppCan && !iCan) score -= 1.5;
+    board[move.r][move.i] = move.type;
+    const myHand = hands[me];
+    let score = 10 + move.r * 0.8 + 0.4 * myHand[move.type];
+    const iHaveSpecial = myHand[SPECIAL] - (move.type === SPECIAL ? 1 : 0) > 0;
+    for (let r = 0; r < 8; r++) {
+      const row = board[r];
+      for (let i = 0; i < ROWS[r]; i++) {
+        if (row[i] !== -1) continue;
+        let a, b;
+        if (r === 0) { a = -2; b = -2; }
+        else {
+          a = board[r - 1][i]; b = board[r - 1][i + 1];
+          if (a === -1 || b === -1 || a === SPECIAL || b === SPECIAL) continue;
+        }
+        let iCan = iHaveSpecial, oppCan = false;
+        for (let t = 0; t < 5; t++) {
+          if (r > 0 && t !== a && t !== b) continue;
+          const mine = myHand[t] - (t === move.type ? 1 : 0);
+          if (mine > 0) { iCan = true; score += 1.2 + 0.3 * Math.min(mine, 3); }
+          for (let p = 0; p < 3; p++) if (p !== me && hands[p][t] > 0) { oppCan = true; break; }
+        }
+        if (oppCan && !iCan) score -= 1.5;
+      }
     }
-    // Opening upper rows is valuable (more future cells)
-    score += move.r * 0.8;
-    // Balrog: sealing cells. Good late / to block, wasteful early.
     if (move.type === SPECIAL) {
-      const filled = board.flat().filter(c => c >= 0).length;
-      score += filled > 18 ? 4 : -6;
-      // blocking value: cells above that opponents could have used
-      score -= move.r; // higher Balrog wastes less pyramid
+      let filled = 0;
+      for (const row of board) for (const c of row) if (c >= 0) filled++;
+      score += (filled > 18 ? 4 : -6) - move.r;
     }
-    // Prefer spending abundant types, keep scarce flexible types
-    score += 0.4 * hands[me][move.type];
-    // Small randomness handled by caller
+    board[move.r][move.i] = -1;
     return score;
   }
 
@@ -144,16 +150,22 @@
   }
 
   // Evaluate each of my legal moves by Monte Carlo over opponent hands.
-  // state: {board, myHand, oppSizes:[n1,n2], scores:[me,o1,o2], nextTurnAfterMe}
-  function evaluateMoves(state, sims, rng) {
-    sims = sims || 600;
+  // Time-budgeted: iterations run until target or deadline (min 30), so the
+  // answer always lands well inside the game's 10-second turn timer.
+  // Opponent hands are sampled once per iteration and reused across moves.
+  function evaluateMoves(state, sims, rng, deadlineMs) {
+    sims = sims || 300;
     rng = rng || Math.random;
+    deadlineMs = deadlineMs || 900;
     const moves = legalMoves(state.board, state.myHand);
     const pool = unseenPool(state.board, state.myHand);
-    const results = moves.map(move => {
-      let win = 0, tie = 0, diffSum = 0, mySum = 0;
-      for (let k = 0; k < sims; k++) {
-        const oppHands = sampleHands(pool, state.oppSizes, rng);
+    const acc = moves.map(() => ({ win: 0, tie: 0, diff: 0, my: 0 }));
+    const t0 = Date.now();
+    let iter = 0;
+    while (iter < sims) {
+      const oppHands = sampleHands(pool, state.oppSizes, rng);
+      for (let mi = 0; mi < moves.length; mi++) {
+        const move = moves[mi];
         const b = cloneBoard(state.board);
         b[move.r][move.i] = move.type;
         const myHand = state.myHand.slice(); myHand[move.type]--;
@@ -163,21 +175,24 @@
           final = simulate(b, [myHand, oppHands[0], oppHands[1]], scores, state.nextTurnAfterMe, rng);
         }
         const bestOpp = Math.max(final[1], final[2]);
-        if (final[0] > bestOpp) win++;
-        else if (final[0] === bestOpp) tie++;
-        diffSum += final[0] - bestOpp;
-        mySum += final[0];
+        if (final[0] > bestOpp) acc[mi].win++;
+        else if (final[0] === bestOpp) acc[mi].tie++;
+        acc[mi].diff += final[0] - bestOpp;
+        acc[mi].my += final[0];
       }
-      return {
-        move,
-        winRate: win / sims,
-        tieRate: tie / sims,
-        avgDiff: diffSum / sims,
-        avgMyScore: mySum / sims,
-        // ranking key: win first, then margin
-        key: win / sims + 0.5 * (tie / sims) + 0.02 * (diffSum / sims),
-      };
-    });
+      iter++;
+      if (iter >= 30 && Date.now() - t0 > deadlineMs) break;
+    }
+    const results = moves.map((move, mi) => ({
+      move,
+      winRate: acc[mi].win / iter,
+      tieRate: acc[mi].tie / iter,
+      avgDiff: acc[mi].diff / iter,
+      avgMyScore: acc[mi].my / iter,
+      sims: iter,
+      // ranking key: win first, then margin
+      key: acc[mi].win / iter + 0.5 * (acc[mi].tie / iter) + 0.02 * (acc[mi].diff / iter),
+    }));
     results.sort((a, b) => b.key - a.key);
     return results;
   }

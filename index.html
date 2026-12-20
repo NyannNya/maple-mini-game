@@ -57,9 +57,11 @@
         </select>
         <span id="turnHint" style="font-size:13px;color:var(--muted)"></span>
       </div>
+      <div id="bestBanner" style="display:none;background:#3a3319;border:2px solid var(--accent);border-radius:12px;padding:10px 12px;margin:10px 0;font-size:20px;font-weight:700"></div>
       <div class="palette" id="palette"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="primary" id="solveBtn">🧠 算最佳解</button>
+        <button class="primary" id="placeBestBtn" style="display:none">✅ 放最佳解</button>
         <button id="undoBtn">↩ 復原上一手</button>
         <button id="passBtn">跳過（無合法步）</button>
         <button id="resetBtn">重設本回合</button>
@@ -91,7 +93,7 @@ const TYPES = [
   {name:'菇菇寶貝', emoji:'🍄'}, {name:'三眼章魚', emoji:'🐙'}, {name:'巴洛古', emoji:'👹'},
 ];
 const PLAYERS = ['我','對手 A','對手 B'];
-let board, myHand, scores, history, selType = 0, bestCell = null;
+let board, myHand, scores, history, selType = 0, bestCell = null, bestMove = null;
 
 function reset() {
   board = Pyramid.emptyBoard();
@@ -103,7 +105,10 @@ function reset() {
   render();
 }
 function turn() { return +document.getElementById('turnSel').value; }
-function setTurn(p) { document.getElementById('turnSel').value = p; render(); }
+function setTurn(p) {
+  document.getElementById('turnSel').value = p; render();
+  if (p === 0 && myHand.reduce((a,b)=>a+b,0) > 0) solve();
+}
 function oppRemaining() {
   // each opponent started with 12, minus their placements
   return [12 - scores[1], 12 - scores[2]];
@@ -149,7 +154,9 @@ function place(r, i) {
   board[r][i] = t;
   scores[p]++;
   if (p === 0) myHand[t]--;
-  bestCell = null;
+  bestCell = null; bestMove = null;
+  document.getElementById('bestBanner').style.display = 'none';
+  document.getElementById('placeBestBtn').style.display = 'none';
   logMsg(`${PLAYERS[p]} 在第${r+1}層放 ${TYPES[t].emoji}${TYPES[t].name}`);
   setTurn((p + 1) % 3);
 }
@@ -161,9 +168,15 @@ function solve() {
   setTimeout(() => {
     const res = Pyramid.evaluateMoves({
       board, myHand, oppSizes: oppRemaining(), scores,
-      nextTurnAfterMe: (turn() + 1) % 3 === 0 ? 1 : (turn() + 1) % 3,
-    }, moves.length > 20 ? 200 : moves.length > 10 ? 400 : 800);
+      nextTurnAfterMe: 1,
+    }, 400, Math.random, 800);
     bestCell = res[0].move;
+    bestMove = res[0].move;
+    const bm = res[0];
+    const banner = document.getElementById('bestBanner');
+    banner.style.display = 'block';
+    banner.textContent = `👉 放 ${TYPES[bm.move.type].emoji} ${TYPES[bm.move.type].name}・第${bm.move.r+1}層第${bm.move.i+1}格（勝率 ${(bm.winRate*100).toFixed(0)}%）`;
+    document.getElementById('placeBestBtn').style.display = '';
     const rows = res.slice(0, 8).map((x, idx) =>
       `<tr${idx===0?' style="color:var(--accent);font-weight:700"':''}>
         <td>${idx+1}</td>
@@ -172,7 +185,7 @@ function solve() {
         <td class="num">${x.avgMyScore.toFixed(1)}</td></tr>`).join('');
     document.getElementById('results').innerHTML =
       `<table><tr><th>#</th><th>放法</th><th class="num">勝率</th><th class="num">領先</th><th class="num">總放</th></tr>${rows}</table>
-       <p style="font-size:12px;color:var(--muted)">每步模擬 200–800 局（步數少時較多）；對手手牌依剩餘牌池隨機抽樣，雙方用啟發式策略對弈。勝率是估計值，不是保證。</p>`;
+       <p style="font-size:12px;color:var(--muted)">每步模擬約 ${res[0].sims} 局（0.8 秒內算完）；對手手牌依剩餘牌池隨機抽樣。勝率是估計值，不是保證。</p>`;
     btn.textContent = '🧠 算最佳解'; btn.disabled = false;
     render();
   }, 30);
@@ -201,6 +214,12 @@ function readHand() {
 }
 document.getElementById('applyHand').onclick = () => { readHand(); render(); };
 document.getElementById('solveBtn').onclick = solve;
+document.getElementById('placeBestBtn').onclick = () => {
+  if (!bestMove) return;
+  selType = bestMove.type;
+  document.getElementById('turnSel').value = 0;
+  place(bestMove.r, bestMove.i);
+};
 document.getElementById('undoBtn').onclick = () => {
   const h = history.pop(); if (!h) return;
   board = h.board; myHand = h.myHand; scores = h.scores; bestCell = null;
