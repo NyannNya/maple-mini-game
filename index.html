@@ -31,7 +31,10 @@
   .hand { display:flex; align-items:center; gap:6px; margin:4px 0; font-size:14px; }
   .hand input { width:52px; padding:5px; border-radius:8px; border:1px solid #3c4260; background:#262b3f; color:var(--text); text-align:center; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  td,th { padding:5px 4px; border-bottom:1px solid #2c3149; text-align:left; }
+  td,th { padding:5px 4px; border-bottom:1px solid #2c3149; text-align:left; vertical-align:middle; }
+  td.num,th.num { text-align:right; white-space:nowrap; }
+  .mv-name { font-size:14px; white-space:nowrap; }
+  .mv-pos { font-size:11px; color:var(--muted); white-space:nowrap; }
   .score { display:flex; gap:10px; font-size:15px; margin:8px 0; flex-wrap:wrap; }
   .score b { color:var(--accent); }
   .log { font-size:12px; color:var(--muted); max-height:150px; overflow:auto; white-space:pre-line; }
@@ -163,11 +166,12 @@ function solve() {
     bestCell = res[0].move;
     const rows = res.slice(0, 8).map((x, idx) =>
       `<tr${idx===0?' style="color:var(--accent);font-weight:700"':''}>
-        <td>${idx+1}</td><td>${TYPES[x.move.type].emoji} ${TYPES[x.move.type].name} 第${x.move.r+1}層第${x.move.i+1}格</td>
-        <td>${(x.winRate*100).toFixed(0)}%</td><td>${x.avgDiff>=0?'+':''}${x.avgDiff.toFixed(1)}</td>
-        <td>${x.avgMyScore.toFixed(1)}</td></tr>`).join('');
+        <td>${idx+1}</td>
+        <td><div class="mv-name">${TYPES[x.move.type].emoji} ${TYPES[x.move.type].name}</div><div class="mv-pos">第${x.move.r+1}層・第${x.move.i+1}格</div></td>
+        <td class="num">${(x.winRate*100).toFixed(0)}%</td><td class="num">${x.avgDiff>=0?'+':''}${x.avgDiff.toFixed(1)}</td>
+        <td class="num">${x.avgMyScore.toFixed(1)}</td></tr>`).join('');
     document.getElementById('results').innerHTML =
-      `<table><tr><th>#</th><th>放法</th><th>勝率</th><th>平均領先</th><th>我總放數</th></tr>${rows}</table>
+      `<table><tr><th>#</th><th>放法</th><th class="num">勝率</th><th class="num">領先</th><th class="num">總放</th></tr>${rows}</table>
        <p style="font-size:12px;color:var(--muted)">每步模擬 200–800 局（步數少時較多）；對手手牌依剩餘牌池隨機抽樣，雙方用啟發式策略對弈。勝率是估計值，不是保證。</p>`;
     btn.textContent = '🧠 算最佳解'; btn.disabled = false;
     render();
