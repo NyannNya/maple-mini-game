@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>怪物金字塔必勝模擬</title>
+<style>
+  :root { --bg:#14161f; --card:#1e2130; --text:#e8eaf2; --muted:#9aa0b5; --accent:#ffd166; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Noto Sans TC",system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:980px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:8px 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 320px; gap:16px; }
+  @media (max-width:760px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--card); border-radius:14px; padding:14px; }
+  .row { display:flex; justify-content:center; gap:6px; margin:5px 0; }
+  .cell { width:52px; height:52px; border-radius:12px; border:2px solid #343a52; background:#262b3f;
+          display:flex; flex-direction:column; align-items:center; justify-content:center; cursor:pointer;
+          font-size:22px; user-select:none; position:relative; }
+  .cell small { font-size:10px; color:var(--muted); }
+  .cell.filled { cursor:default; border-color:transparent; }
+  .cell.best { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
+  .cell.legal { border-color:#4a7a5b; }
+  .t0{background:#2e5e3a}.t1{background:#2e4a7a}.t2{background:#7a2e3a}.t3{background:#7a5a1e}.t4{background:#5a2e7a}.t5{background:#111;border-color:#ffd166!important}
+  button { background:#2b3049; color:var(--text); border:1px solid #3c4260; border-radius:10px; padding:8px 12px; cursor:pointer; font-size:14px; }
+  button:hover { background:#353b58; }
+  button.primary { background:var(--accent); color:#222; font-weight:700; border:none; }
+  button.sel { outline:2px solid var(--accent); }
+  .palette { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .hand { display:flex; align-items:center; gap:6px; margin:4px 0; font-size:14px; }
+  .hand input { width:52px; padding:5px; border-radius:8px; border:1px solid #3c4260; background:#262b3f; color:var(--text); text-align:center; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td,th { padding:5px 4px; border-bottom:1px solid #2c3149; text-align:left; }
+  .score { display:flex; gap:10px; font-size:15px; margin:8px 0; flex-wrap:wrap; }
+  .score b { color:var(--accent); }
+  .log { font-size:12px; color:var(--muted); max-height:150px; overflow:auto; white-space:pre-line; }
+  label { font-size:13px; color:var(--muted); }
+  select { background:#262b3f; color:var(--text); border:1px solid #3c4260; border-radius:8px; padding:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🍁 怪物金字塔必勝模擬</h1>
+  <div class="sub">輸入每一手實際放了什麼，輪到你時按「算最佳解」。演算法用蒙地卡羅抽樣對手未知手牌（依剩餘牌池）+ 啟發式對局模擬，估每一步勝率。</div>
+  <div class="grid">
+    <div class="card">
+      <div class="score" id="scores"></div>
+      <div id="board"></div>
+      <div style="margin-top:10px">
+        <label>現在輪到：</label>
+        <select id="turnSel">
+          <option value="0">我</option><option value="1">對手 A</option><option value="2">對手 B</option>
+        </select>
+        <span id="turnHint" style="font-size:13px;color:var(--muted)"></span>
+      </div>
+      <div class="palette" id="palette"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary" id="solveBtn">🧠 算最佳解</button>
+        <button id="undoBtn">↩ 復原上一手</button>
+        <button id="passBtn">跳過（無合法步）</button>
+        <button id="resetBtn">重設本回合</button>
+      </div>
+      <p style="font-size:13px;color:var(--muted)">操作：先選玩家與怪物種類，再點金字塔空格記錄該手。綠框＝你目前可放的位置，黃框＝最佳解建議。</p>
+    </div>
+    <div>
+      <div class="card">
+        <b>我的手牌</b> <span style="color:var(--muted);font-size:12px">（開局輸入，共 12 隻）</span>
+        <div id="handInputs"></div>
+        <div id="handSum" style="font-size:13px;color:var(--muted)"></div>
+        <button id="applyHand" style="margin-top:6px">套用手牌</button>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <b>最佳解排行</b>
+        <div id="results"><p style="color:var(--muted);font-size:13px">尚未計算。</p></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <b>紀錄</b>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="solver.js"></script>
+<script>
+const TYPES = [
+  {name:'怪物1', emoji:'🟢'}, {name:'怪物2', emoji:'🔵'}, {name:'怪物3', emoji:'🔴'},
+  {name:'怪物4', emoji:'🟠'}, {name:'怪物5', emoji:'🟣'}, {name:'巴洛古', emoji:'👹'},
+];
+const PLAYERS = ['我','對手 A','對手 B'];
+let board, myHand, scores, history, selType = 0, bestCell = null;
+
+function reset() {
+  board = Pyramid.emptyBoard();
+  scores = [0,0,0];
+  history = [];
+  bestCell = null;
+  document.getElementById('log').textContent = '';
+  document.getElementById('results').innerHTML = '<p style="color:var(--muted);font-size:13px">尚未計算。</p>';
+  render();
+}
+function turn() { return +document.getElementById('turnSel').value; }
+function setTurn(p) { document.getElementById('turnSel').value = p; render(); }
+function oppRemaining() {
+  // each opponent started with 12, minus their placements
+  return [12 - scores[1], 12 - scores[2]];
+}
+function logMsg(s) {
+  const el = document.getElementById('log');
+  el.textContent = s + '\n' + el.textContent;
+}
+function render() {
+  document.getElementById('scores').innerHTML =
+    PLAYERS.map((p,i)=>`<span>${p} 已放 <b>${scores[i]}</b></span>`).join('') +
+    `<span>我手牌剩 <b>${myHand.reduce((a,b)=>a+b,0)}</b></span>`;
+  const myLegal = new Set(Pyramid.legalMoves(board, myHand).map(m=>m.r+','+m.i));
+  const bd = document.getElementById('board');
+  bd.innerHTML = '';
+  for (let r = 7; r >= 0; r--) {
+    const row = document.createElement('div'); row.className = 'row';
+    for (let i = 0; i < Pyramid.ROWS[r]; i++) {
+      const c = document.createElement('div');
+      const v = board[r][i];
+      c.className = 'cell' + (v >= 0 ? ' filled t'+v : '') +
+        (bestCell && bestCell.r===r && bestCell.i===i ? ' best' : '') +
+        (v < 0 && myLegal.has(r+','+i) ? ' legal' : '');
+      c.innerHTML = v >= 0 ? `${TYPES[v].emoji}<small>${TYPES[v].name}</small>` : `<small>${r+1}層</small>`;
+      c.onclick = () => place(r, i);
+      row.appendChild(c);
+    }
+    bd.appendChild(row);
+  }
+  document.querySelectorAll('#palette button').forEach((b,t)=>b.classList.toggle('sel', t===selType));
+  document.getElementById('turnHint').textContent =
+    turn() === 0 ? '選怪物點空格，或按算最佳解' : `記錄 ${PLAYERS[turn()]} 放了什麼`;
+}
+function place(r, i) {
+  const p = turn(), t = selType;
+  if (board[r][i] !== -1) return;
+  if (!Pyramid.legal(board, r, i, t)) { alert('這格不能放 ' + TYPES[t].name + '（需下層兩格已滿且同種，巴洛古上方不能疊）'); return; }
+  if (p === 0 && myHand[t] <= 0) { alert('你手上沒有 ' + TYPES[t].name); return; }
+  // pool sanity for opponents
+  const pool = Pyramid.unseenPool(board, myHand);
+  if (p !== 0 && pool[t] <= 0) { alert('牌池裡已經沒有 ' + TYPES[t].name + ' 了，檢查輸入'); return; }
+  history.push({board: Pyramid.cloneBoard(board), myHand: myHand.slice(), scores: scores.slice(), turn: p});
+  board[r][i] = t;
+  scores[p]++;
+  if (p === 0) myHand[t]--;
+  bestCell = null;
+  logMsg(`${PLAYERS[p]} 在第${r+1}層放 ${TYPES[t].emoji}${TYPES[t].name}`);
+  setTurn((p + 1) % 3);
+}
+function solve() {
+  const moves = Pyramid.legalMoves(board, myHand);
+  if (!moves.length) { alert('你目前沒有合法步，只能跳過'); return; }
+  const btn = document.getElementById('solveBtn');
+  btn.textContent = '計算中…'; btn.disabled = true;
+  setTimeout(() => {
+    const res = Pyramid.evaluateMoves({
+      board, myHand, oppSizes: oppRemaining(), scores,
+      nextTurnAfterMe: (turn() + 1) % 3 === 0 ? 1 : (turn() + 1) % 3,
+    }, moves.length > 20 ? 200 : moves.length > 10 ? 400 : 800);
+    bestCell = res[0].move;
+    const rows = res.slice(0, 8).map((x, idx) =>
+      `<tr${idx===0?' style="color:var(--accent);font-weight:700"':''}>
+        <td>${idx+1}</td><td>${TYPES[x.move.type].emoji} 第${x.move.r+1}層第${x.move.i+1}格</td>
+        <td>${(x.winRate*100).toFixed(0)}%</td><td>${x.avgDiff>=0?'+':''}${x.avgDiff.toFixed(1)}</td>
+        <td>${x.avgMyScore.toFixed(1)}</td></tr>`).join('');
+    document.getElementById('results').innerHTML =
+      `<table><tr><th>#</th><th>放法</th><th>勝率</th><th>平均領先</th><th>我總放數</th></tr>${rows}</table>
+       <p style="font-size:12px;color:var(--muted)">每步模擬 200–800 局（步數少時較多）；對手手牌依剩餘牌池隨機抽樣，雙方用啟發式策略對弈。勝率是估計值，不是保證。</p>`;
+    btn.textContent = '🧠 算最佳解'; btn.disabled = false;
+    render();
+  }, 30);
+}
+// palette
+const pal = document.getElementById('palette');
+TYPES.forEach((t, i) => {
+  const b = document.createElement('button');
+  b.textContent = `${t.emoji} ${t.name}`;
+  b.onclick = () => { selType = i; render(); };
+  pal.appendChild(b);
+});
+// hand inputs
+const hi = document.getElementById('handInputs');
+myHand = [3,3,2,2,2,0];
+TYPES.forEach((t, i) => {
+  const d = document.createElement('div'); d.className = 'hand';
+  d.innerHTML = `<span style="width:86px">${t.emoji} ${t.name}</span>
+    <input type="number" min="0" max="${Pyramid.TOTAL[i]}" value="${myHand[i]}" id="hand${i}">
+    <span style="color:var(--muted)">/ 全場 ${Pyramid.TOTAL[i]}</span>`;
+  hi.appendChild(d);
+});
+function readHand() {
+  myHand = TYPES.map((_, i) => Math.max(0, +document.getElementById('hand'+i).value || 0));
+  document.getElementById('handSum').textContent = '合計 ' + myHand.reduce((a,b)=>a+b,0) + ' 隻（應為 12）';
+}
+document.getElementById('applyHand').onclick = () => { readHand(); render(); };
+document.getElementById('solveBtn').onclick = solve;
+document.getElementById('undoBtn').onclick = () => {
+  const h = history.pop(); if (!h) return;
+  board = h.board; myHand = h.myHand; scores = h.scores; bestCell = null;
+  setTurn(h.turn);
+};
+document.getElementById('passBtn').onclick = () => { logMsg(PLAYERS[turn()] + ' 跳過'); setTurn((turn()+1)%3); };
+document.getElementById('resetBtn').onclick = () => { readHand(); reset(); };
+document.getElementById('turnSel').onchange = render;
+readHand(); reset();
+</script>
+</body>
+</html>
