@@ -174,11 +174,11 @@
         tieRate: tie / sims,
         avgDiff: diffSum / sims,
         avgMyScore: mySum / sims,
-        // ranking key: win first, then margin
-        key: win / sims + 0.5 * (tie / sims) + 0.02 * (diffSum / sims),
+        key: win / sims,
       };
     });
-    results.sort((a, b) => b.key - a.key);
+    // rank strictly by win rate; tie rate then margin only break exact ties
+    results.sort((a, b) => (b.winRate - a.winRate) || (b.tieRate - a.tieRate) || (b.avgDiff - a.avgDiff));
     return results;
   }
 
