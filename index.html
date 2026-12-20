@@ -87,6 +87,7 @@
   </div>
 </div>
 <script src="solver.js"></script>
+<script src="opening.js"></script>
 <script>
 const TYPES = [
   {name:'企鵝', emoji:'🐧'}, {name:'皮卡丘', emoji:'🩷'}, {name:'綠水靈', emoji:'🟢'},
@@ -108,6 +109,8 @@ function turn() { return +document.getElementById('turnSel').value; }
 function setTurn(p) {
   document.getElementById('turnSel').value = p; render();
   if (p === 0 && myHand.reduce((a,b)=>a+b,0) > 0) solve();
+  else if (p === 2) precompute();
+  else precomputeToken++;
 }
 function oppRemaining() {
   // each opponent started with 12, minus their placements
@@ -160,16 +163,63 @@ function place(r, i) {
   logMsg(`${PLAYERS[p]} 在第${r+1}層放 ${TYPES[t].emoji}${TYPES[t].name}`);
   setTurn((p + 1) % 3);
 }
+const solveCache = new Map();
+let precomputeToken = 0;
+function stateKey(b, hand, sc) {
+  return b.flat().join('') + '|' + hand.join(',') + '|' + sc.join(',');
+}
+function openingLookup() {
+  if (typeof OPENING === 'undefined') return null;
+  if (board.flat().some(c => c >= 0)) return null;
+  const order = [0,1,2,3,4].sort((x,y) => myHand[y] - myHand[x]);
+  const key = order.map(i => myHand[i]).join(',') + ',' + myHand[5];
+  const hit = OPENING[key];
+  if (!hit) return null;
+  const type = hit.t === 5 ? 5 : order[hit.t];
+  return { move: { r: 0, i: hit.i, type }, winRate: hit.win, tieRate: 0, avgDiff: 0, avgMyScore: 0, sims: 3000 };
+}
+// During opponent B's turn, precompute my best response to each move B might
+// make, so my turn is an instant cache hit. Chunked to keep UI responsive.
+function precompute() {
+  const token = ++precomputeToken;
+  if (turn() !== 2) return;
+  const pool = Pyramid.unseenPool(board, myHand);
+  const candidates = [];
+  for (let r = 0; r < 8; r++) for (let i = 0; i < Pyramid.ROWS[r]; i++) {
+    if (board[r][i] !== -1) continue;
+    for (let t = 0; t < 6; t++) if (pool[t] > 0 && Pyramid.legal(board, r, i, t))
+      candidates.push({ r, i, type: t, w: pool[t] });
+  }
+  candidates.sort((a,b) => b.w - a.w);
+  let idx = 0;
+  const step = () => {
+    if (token !== precomputeToken || turn() !== 2 || idx >= candidates.length) return;
+    const c = candidates[idx++];
+    const b = Pyramid.cloneBoard(board); b[c.r][c.i] = c.type;
+    const sc = scores.slice(); sc[2]++;
+    const key = stateKey(b, myHand, sc);
+    if (!solveCache.has(key)) {
+      const res = Pyramid.evaluateMoves({ board: b, myHand, oppSizes: [12 - sc[1], 12 - sc[2]], scores: sc, nextTurnAfterMe: 1 }, 400, Math.random, 250);
+      if (res.length) solveCache.set(key, res);
+    }
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 50);
+}
 function solve() {
   const moves = Pyramid.legalMoves(board, myHand);
   if (!moves.length) { alert('你目前沒有合法步，只能跳過'); return; }
   const btn = document.getElementById('solveBtn');
   btn.textContent = '計算中…'; btn.disabled = true;
   setTimeout(() => {
-    const res = Pyramid.evaluateMoves({
+    let res = solveCache.get(stateKey(board, myHand, scores));
+    const opening = !res && openingLookup();
+    if (opening) res = [opening];
+    if (!res) res = Pyramid.evaluateMoves({
       board, myHand, oppSizes: oppRemaining(), scores,
       nextTurnAfterMe: 1,
     }, 400, Math.random, 800);
+    solveCache.set(stateKey(board, myHand, scores), res);
     bestCell = res[0].move;
     bestMove = res[0].move;
     const bm = res[0];
